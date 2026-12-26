@@ -1,92 +1,127 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ma bibliothèque</title>
+<title>Ma collection</title>
 <style>
 body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#111;color:#eee}
-button{font-size:1.1rem;padding:14px 18px;margin:6px 0;border:0;border-radius:10px;background:#3b82f6;color:#fff;width:100%}
-button.sec{background:#333} button.red{background:#b91c1c}
-#step{font-size:1.4rem;margin:12px 0} img.prev{max-width:100%;border-radius:8px;margin:8px 0}
-.book{display:flex;gap:6px;align-items:center;background:#1c1c1c;padding:8px;border-radius:8px;margin:6px 0}
-.book img{width:56px;height:76px;object-fit:cover;border-radius:4px}
-.book span{flex:1} .hidden{display:none}
-input[type=text]{width:100%;padding:12px;font-size:1rem;border-radius:8px;border:0;box-sizing:border-box}
+h2{margin:22px 0 6px} h3{margin:16px 0 4px;color:#9ca3af}
+button{font-size:1.05rem;padding:14px 18px;margin:6px 0;border:0;border-radius:10px;background:#3b82f6;color:#fff;width:100%}
+button.sec{background:#333} button.red{background:#b91c1c;width:auto}
+#step{font-size:1.4rem;margin:12px 0}
+.item{display:flex;gap:6px;align-items:center;background:#1c1c1c;padding:8px;border-radius:8px;margin:6px 0}
+.item img{width:56px;height:76px;object-fit:cover;border-radius:4px}
+.item span{flex:1} .hidden{display:none}
+input[type=text],input[type=number]{width:100%;padding:12px;font-size:1rem;border-radius:8px;border:0;box-sizing:border-box;margin:6px 0}
+hr{border:0;border-top:1px solid #333;margin:20px 0}
 </style></head><body>
-<h2>📚 Ma bibliothèque (<span id="count">0</span>)</h2>
 
 <div id="home">
-  <button onclick="startBook()">➕ Ajouter un livre</button>
-  <button class="sec" onclick="exportZip()">⬇️ Exporter (ZIP)</button>
+  <h2>📚 Ma bibliothèque (<span id="c_livre">0</span>)</h2>
+  <button onclick="start('livre')">➕ Ajouter un livre</button>
+  <div id="list_livre"></div>
+  <hr>
+  <h2>🎲 Ma ludothèque</h2>
+  <h3>🎮 Jeux vidéo (<span id="c_jeu_video">0</span>)</h3>
+  <button onclick="start('jeu_video')">➕ Ajouter un jeu vidéo</button>
+  <div id="list_jeu_video"></div>
+  <h3>🧩 Jeux de société (<span id="c_jeu_societe">0</span>)</h3>
+  <button onclick="start('jeu_societe')">➕ Ajouter un jeu de société</button>
+  <div id="list_jeu_societe"></div>
+  <hr>
+  <button class="sec" onclick="exportZip()">⬇️ Exporter tout (ZIP)</button>
   <button class="sec" onclick="document.getElementById('imp').click()">⬆️ Importer un ZIP</button>
   <input id="imp" type="file" accept=".zip" class="hidden" onchange="importZip(this.files[0])">
-  <div id="list"></div>
+</div>
+
+<div id="conf" class="hidden">
+  <h2>🧩 Jeu de société</h2>
+  <p>Photos : dessus, dessous, puis les bords. Par défaut 6 (dessus, dessous, 4 bords).</p>
+  <input type="number" id="nphotos" value="6" min="1" max="30">
+  <button onclick="confirmConf()">Démarrer</button>
+  <button class="sec" onclick="cancelItem()">Annuler</button>
 </div>
 
 <div id="wizard" class="hidden">
   <div id="step"></div>
-  <img id="prev" class="prev hidden">
   <input id="cam" type="file" accept="image/*" capture="environment" class="hidden" onchange="onPhoto(this)">
-  <button id="shoot" onclick="document.getElementById('cam').click()">📷 Prendre la photo</button>
-  <button class="sec" onclick="retake()" id="retakeBtn">↩️ Refaire la précédente</button>
+  <button onclick="document.getElementById('cam').click()">📷 Prendre la photo</button>
+  <button class="sec" id="retakeBtn" onclick="retake()">↩️ Refaire la précédente</button>
   <input type="text" id="note" placeholder="Note / titre (facultatif)">
-  <button class="sec" onclick="cancelBook()">Annuler ce livre</button>
+  <button class="sec" onclick="cancelItem()">Annuler</button>
 </div>
 
 <script>
-const STEPS=[["face","FACE (1ère de couverture)"],["tranche","TRANCHE (bord)"],["dos","DOS (4e de couverture)"]];
-let db, cur=null, idx=0;
+const TYPES={
+  livre:{label:"livre",dir:"bibliotheque/livres",pre:"livre"},
+  jeu_video:{label:"jeu vidéo",dir:"ludotheque/jeux_video",pre:"jeu_video"},
+  jeu_societe:{label:"jeu de société",dir:"ludotheque/jeux_societe",pre:"jeu_societe"}};
+const FRONT=[["face","FACE (1ère de couverture)"],["tranche","TRANCHE (bord)"],["dos","DOS (4e de couverture)"]];
+function boardSteps(n){
+  if(n<=1)return [["dessus","DESSUS"]];
+  const s=[["dessus","DESSUS"],["dessous","DESSOUS"]];
+  for(let i=1;i<=n-2;i++)s.push(["bord_"+i,"BORD "+i+"/"+(n-2)]);
+  return s;}
+let db,cur=null,idx=0,steps=[];
 
 function openDB(){return new Promise((res,rej)=>{
   const r=indexedDB.open("biblio",1);
   r.onupgradeneeded=()=>r.result.createObjectStore("books",{keyPath:"id"});
-  r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error);});}
-const tx=(m)=>db.transaction("books",m).objectStore("books");
+  r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
+const tx=m=>db.transaction("books",m).objectStore("books");
 const getAll=()=>new Promise(r=>{const q=tx("readonly").getAll();q.onsuccess=()=>r(q.result)});
-const put=(b)=>new Promise(r=>{const q=tx("readwrite").put(b);q.onsuccess=()=>r()});
-const del=(id)=>new Promise(r=>{const q=tx("readwrite").delete(id);q.onsuccess=()=>r()});
+const put=b=>new Promise(r=>{const q=tx("readwrite").put(b);q.onsuccess=()=>r()});
+const del=id=>new Promise(r=>{const q=tx("readwrite").delete(id);q.onsuccess=()=>r()});
+const typeOf=b=>b.type||"livre";
 
 function resize(file,max=1600){return new Promise(res=>{
-  const img=new Image(); img.onload=()=>{
+  const img=new Image();img.onload=()=>{
     const s=Math.min(1,max/Math.max(img.width,img.height));
-    const c=document.createElement("canvas"); c.width=img.width*s; c.height=img.height*s;
+    const c=document.createElement("canvas");c.width=img.width*s;c.height=img.height*s;
     c.getContext("2d").drawImage(img,0,0,c.width,c.height);
-    c.toBlob(b=>res(b),"image/jpeg",0.85); URL.revokeObjectURL(img.src);};
+    c.toBlob(b=>res(b),"image/jpeg",0.85);URL.revokeObjectURL(img.src);};
   img.src=URL.createObjectURL(file);});}
+function show(id){["home","conf","wizard"].forEach(x=>document.getElementById(x).classList.toggle("hidden",x!==id));}
+const pad=n=>String(n).padStart(4,"0");
 
-function show(id){["home","wizard"].forEach(x=>document.getElementById(x).classList.toggle("hidden",x!==id));}
-function pad(n){return String(n).padStart(4,"0")}
-
-async function startBook(){
-  const all=await getAll(); const n=all.length?Math.max(...all.map(b=>b.num))+1:1;
-  cur={id:crypto.randomUUID(),num:n,added:new Date().toISOString(),photos:{},note:""};
-  idx=0; document.getElementById("note").value=""; show("wizard"); renderStep();}
+async function start(type){
+  const all=(await getAll()).filter(b=>typeOf(b)===type);
+  const n=all.length?Math.max(...all.map(b=>b.num))+1:1;
+  cur={id:crypto.randomUUID(),type,num:n,added:new Date().toISOString(),photos:{},note:""};
+  if(type==="jeu_societe"){show("conf");return;}
+  steps=FRONT;begin();}
+function confirmConf(){
+  const n=Math.max(1,Math.min(30,parseInt(document.getElementById("nphotos").value)||6));
+  steps=boardSteps(n);begin();}
+function begin(){idx=0;document.getElementById("note").value="";show("wizard");renderStep();}
 function renderStep(){
-  document.getElementById("step").textContent=`Livre #${cur.num} — ${idx+1}/3 : ${STEPS[idx][1]}`;
-  document.getElementById("prev").classList.add("hidden");
+  document.getElementById("step").textContent=`${TYPES[cur.type].label} #${cur.num} — ${idx+1}/${steps.length} : ${steps[idx][1]}`;
   document.getElementById("retakeBtn").classList.toggle("hidden",idx===0);}
 async function onPhoto(inp){
-  const f=inp.files[0]; inp.value=""; if(!f)return;
-  cur.photos[STEPS[idx][0]]=await resize(f); idx++;
-  if(idx<3){renderStep();document.getElementById("cam").click&&0;return;}
+  const f=inp.files[0];inp.value="";if(!f)return;
+  cur.photos[steps[idx][0]]=await resize(f);idx++;
+  if(idx<steps.length){renderStep();return;}
   cur.note=document.getElementById("note").value.trim();
-  await put(cur); cur=null; await refresh();
-  if(confirm("Livre enregistré ✔️ Ajouter le suivant ?")) startBook(); else show("home");}
-function retake(){ if(idx>0){idx--; renderStep();} }
-function cancelBook(){cur=null;show("home");}
+  const t=cur.type;await put(cur);cur=null;await refresh();
+  if(confirm("Enregistré ✔️ Ajouter le suivant ?"))start(t);else show("home");}
+function retake(){if(idx>0){idx--;renderStep();}}
+function cancelItem(){cur=null;show("home");}
 
 async function refresh(){
   const all=(await getAll()).sort((a,b)=>b.num-a.num);
-  document.getElementById("count").textContent=all.length;
-  const l=document.getElementById("list"); l.innerHTML="";
-  for(const b of all){
-    const d=document.createElement("div"); d.className="book";
-    const im=document.createElement("img"); im.src=URL.createObjectURL(b.photos.face);
-    const s=document.createElement("span"); s.textContent=`#${b.num} ${b.note||""}`;
-    const bn=document.createElement("button"); bn.textContent="🗑"; bn.className="red"; bn.style.width="auto";
-    bn.onclick=async()=>{if(confirm("Supprimer ?")){await del(b.id);refresh();}};
-    d.append(im,s,bn); l.append(d);}}
+  for(const t of Object.keys(TYPES)){
+    const items=all.filter(b=>typeOf(b)===t);
+    document.getElementById("c_"+t).textContent=items.length;
+    const l=document.getElementById("list_"+t);l.innerHTML="";
+    for(const b of items){
+      const d=document.createElement("div");d.className="item";
+      const first=Object.values(b.photos)[0];
+      const im=document.createElement("img");if(first)im.src=URL.createObjectURL(first);
+      const s=document.createElement("span");s.textContent=`#${b.num} ${b.note||""}`;
+      const bn=document.createElement("button");bn.textContent="🗑";bn.className="red";
+      bn.onclick=async()=>{if(confirm("Supprimer ?")){await del(b.id);refresh();}};
+      d.append(im,s,bn);l.append(d);}}}
 
-/* --- ZIP minimal (sans compression) --- */
+/* ZIP minimal (sans compression) */
 const CT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 function crc32(u){let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=CT[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
 function makeZip(files){
@@ -100,41 +135,40 @@ function makeZip(files){
     const c=new DataView(new ArrayBuffer(46));
     c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);
     c.setUint32(16,crc,true);c.setUint32(20,sz,true);c.setUint32(24,sz,true);c.setUint16(28,name.length,true);c.setUint32(42,off,true);
-    cen.push(c.buffer,name); off+=30+name.length+sz;}
+    cen.push(c.buffer,name);off+=30+name.length+sz;}
   const cs=cen.reduce((a,b)=>a+(b.byteLength??b.length),0);
   const e=new DataView(new ArrayBuffer(22));
   e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);
   e.setUint32(12,cs,true);e.setUint32(16,off,true);
   return new Blob([...parts,...cen,e.buffer],{type:"application/zip"});}
 function readZip(buf){
-  const v=new DataView(buf),u=new Uint8Array(buf),dec=new TextDecoder(),out={};
-  let i=0;
+  const v=new DataView(buf),u=new Uint8Array(buf),dec=new TextDecoder(),out={};let i=0;
   while(i+30<=u.length&&v.getUint32(i,true)===0x04034b50){
     const sz=v.getUint32(i+18,true),nl=v.getUint16(i+26,true),el=v.getUint16(i+28,true);
-    const name=dec.decode(u.subarray(i+30,i+30+nl)); const s=i+30+nl+el;
-    out[name]=u.slice(s,s+sz); i=s+sz;}
+    const name=dec.decode(u.subarray(i+30,i+30+nl));const s=i+30+nl+el;
+    out[name]=u.slice(s,s+sz);i=s+sz;}
   return out;}
 
 async function exportZip(){
-  const all=(await getAll()).sort((a,b)=>a.num-b.num), files=[], index=[];
+  const all=(await getAll()).sort((a,b)=>a.num-b.num),files=[],index=[],enc=new TextEncoder();
   for(const b of all){
-    const dir=`bibliotheque/livre_${pad(b.num)}/`;
+    const T=TYPES[typeOf(b)],dir=`${T.dir}/${T.pre}_${pad(b.num)}/`;
     for(const [k,blob] of Object.entries(b.photos))
       files.push({name:dir+k+".jpg",data:new Uint8Array(await blob.arrayBuffer())});
-    const meta={id:b.id,num:b.num,added:b.added,note:b.note,photos:Object.keys(b.photos).map(k=>k+".jpg")};
-    files.push({name:dir+"meta.json",data:new TextEncoder().encode(JSON.stringify(meta,null,2))});
-    index.push(meta);}
-  files.push({name:"bibliotheque/index.json",data:new TextEncoder().encode(JSON.stringify(index,null,2))});
-  const a=document.createElement("a"); a.href=URL.createObjectURL(makeZip(files));
-  a.download=`bibliotheque_${new Date().toISOString().slice(0,10)}.zip`; a.click();}
+    const meta={id:b.id,type:typeOf(b),num:b.num,added:b.added,note:b.note,photos:Object.keys(b.photos).map(k=>k+".jpg")};
+    files.push({name:dir+"meta.json",data:enc.encode(JSON.stringify(meta,null,2))});
+    index.push({...meta,dir});}
+  files.push({name:"index.json",data:enc.encode(JSON.stringify(index,null,2))});
+  const a=document.createElement("a");a.href=URL.createObjectURL(makeZip(files));
+  a.download=`collection_${new Date().toISOString().slice(0,10)}.zip`;a.click();}
 async function importZip(f){
-  if(!f)return; const z=readZip(await f.arrayBuffer()); let n=0;
+  if(!f)return;const z=readZip(await f.arrayBuffer());let n=0;
   for(const name of Object.keys(z)){
-    const m=name.match(/livre_(\d+)\/meta\.json$/); if(!m)continue;
-    const meta=JSON.parse(new TextDecoder().decode(z[name])), base=name.replace("meta.json",""), photos={};
-    for(const p of meta.photos) if(z[base+p]) photos[p.replace(".jpg","")]=new Blob([z[base+p]],{type:"image/jpeg"});
-    await put({id:meta.id,num:meta.num,added:meta.added,note:meta.note,photos}); n++;}
-  alert(n+" livre(s) importé(s)"); refresh();}
+    if(!/\/[a-z_]+_\d+\/meta\.json$/.test(name))continue;
+    const meta=JSON.parse(new TextDecoder().decode(z[name])),base=name.replace("meta.json",""),photos={};
+    for(const p of meta.photos)if(z[base+p])photos[p.replace(".jpg","")]=new Blob([z[base+p]],{type:"image/jpeg"});
+    await put({id:meta.id,type:meta.type||"livre",num:meta.num,added:meta.added,note:meta.note,photos});n++;}
+  alert(n+" élément(s) importé(s)");refresh();}
 
 openDB().then(d=>{db=d;refresh();});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
