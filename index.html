@@ -12,6 +12,13 @@ button.sec{background:#333} button.red{background:#b91c1c;width:auto}
 .item img{width:56px;height:76px;object-fit:cover;border-radius:4px}
 .item span{flex:1} .hidden{display:none}
 input[type=text],input[type=number]{width:100%;padding:12px;font-size:1rem;border-radius:8px;border:0;box-sizing:border-box;margin:6px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{background:#1c1c1c;border-radius:8px;padding:6px;text-align:center;font-size:.85rem}
+.card img{width:100%;height:150px;object-fit:cover;border-radius:6px}
+.card button{font-size:1rem;padding:8px;margin:3px 0;width:auto}
+#viewer{position:fixed;inset:0;background:#000e;display:flex;align-items:center;justify-content:center;z-index:9}
+#viewer.hidden{display:none}
+#viewer img{max-width:100%;max-height:100%}
 hr{border:0;border-top:1px solid #333;margin:20px 0}
 </style></head><body>
 
@@ -32,6 +39,17 @@ hr{border:0;border-top:1px solid #333;margin:20px 0}
   <button class="sec" onclick="document.getElementById('imp').click()">⬆️ Importer un ZIP</button>
   <input id="imp" type="file" accept=".zip" class="hidden" onchange="importZip(this.files[0])">
 </div>
+
+<div id="detail" class="hidden">
+  <button class="sec" onclick="closeDetail()">← Retour</button>
+  <h2 id="dtitle"></h2>
+  <input type="text" id="dnote" placeholder="Note / titre" onchange="saveNote()">
+  <div class="grid" id="dgrid"></div>
+  <input id="cam2" type="file" accept="image/*" capture="environment" class="hidden" onchange="replaceFile(this)">
+  <button class="sec" onclick="replaceKey='__new__';document.getElementById('cam2').click()">➕ Ajouter une photo</button>
+  <button class="red" style="width:100%" onclick="deleteItem()">🗑 Supprimer cet élément</button>
+</div>
+<div id="viewer" class="hidden" onclick="this.classList.add('hidden')"><img id="vimg"></div>
 
 <div id="conf" class="hidden">
   <h2>🧩 Jeu de société</h2>
@@ -55,7 +73,7 @@ const TYPES={
   livre:{label:"livre",dir:"bibliotheque/livres",pre:"livre"},
   jeu_video:{label:"jeu vidéo",dir:"ludotheque/jeux_video",pre:"jeu_video"},
   jeu_societe:{label:"jeu de société",dir:"ludotheque/jeux_societe",pre:"jeu_societe"}};
-const FRONT=[["face","FACE (1ère de couverture)"],["tranche","TRANCHE (bord)"],["dos","DOS (4e de couverture)"]];
+const FRONT=[["face","FACE (1ère de couverture)"],["tranche","TRANCHE"],["dos","DOS (4e de couverture)"]];
 function boardSteps(n){
   if(n<=1)return [["dessus","DESSUS"]];
   const s=[["dessus","DESSUS"],["dessous","DESSOUS"]];
@@ -80,7 +98,7 @@ function resize(file,max=1600){return new Promise(res=>{
     c.getContext("2d").drawImage(img,0,0,c.width,c.height);
     c.toBlob(b=>res(b),"image/jpeg",0.85);URL.revokeObjectURL(img.src);};
   img.src=URL.createObjectURL(file);});}
-function show(id){["home","conf","wizard"].forEach(x=>document.getElementById(x).classList.toggle("hidden",x!==id));}
+function show(id){["home","conf","wizard","detail"].forEach(x=>document.getElementById(x).classList.toggle("hidden",x!==id));}
 const pad=n=>String(n).padStart(4,"0");
 
 async function start(type){
@@ -116,10 +134,53 @@ async function refresh(){
       const d=document.createElement("div");d.className="item";
       const first=Object.values(b.photos)[0];
       const im=document.createElement("img");if(first)im.src=URL.createObjectURL(first);
-      const s=document.createElement("span");s.textContent=`#${b.num} ${b.note||""}`;
+      const s=document.createElement("span");s.textContent=`#${b.num} ${b.note||""} · ${Object.keys(b.photos).length} photos`;
+      im.onclick=s.onclick=()=>openDetail(b.id);
       const bn=document.createElement("button");bn.textContent="🗑";bn.className="red";
       bn.onclick=async()=>{if(confirm("Supprimer ?")){await del(b.id);refresh();}};
       d.append(im,s,bn);l.append(d);}}}
+
+let detailId=null,replaceKey=null,urls=[];
+const getOne=id=>new Promise(r=>{const q=tx("readonly").get(id);q.onsuccess=()=>r(q.result)});
+const loadImg=blob=>new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.src=URL.createObjectURL(blob);});
+async function openDetail(id){detailId=id;show("detail");await renderDetail();}
+function closeDetail(){detailId=null;show("home");}
+function viewPhoto(blob){const u=URL.createObjectURL(blob);document.getElementById("vimg").src=u;document.getElementById("viewer").classList.remove("hidden");}
+async function renderDetail(){
+  const b=await getOne(detailId);if(!b){closeDetail();return;}
+  urls.forEach(u=>URL.revokeObjectURL(u));urls=[];
+  document.getElementById("dtitle").textContent=`${TYPES[typeOf(b)].label} #${b.num}`;
+  document.getElementById("dnote").value=b.note||"";
+  const g=document.getElementById("dgrid");g.innerHTML="";
+  for(const [k,blob] of Object.entries(b.photos)){
+    const c=document.createElement("div");c.className="card";
+    const u=URL.createObjectURL(blob);urls.push(u);
+    const im=document.createElement("img");im.src=u;im.onclick=()=>viewPhoto(blob);
+    const l=document.createElement("div");l.textContent=k.replace("_"," ");
+    const r=document.createElement("button");r.textContent="📷";r.className="sec";r.title="Reprendre";
+    r.onclick=()=>{replaceKey=k;document.getElementById("cam2").click();};
+    const o=document.createElement("button");o.textContent="↻";o.className="sec";o.onclick=()=>rotatePhoto(k);
+    const d=document.createElement("button");d.textContent="🗑";d.className="red";d.onclick=()=>deletePhoto(k);
+    c.append(im,l,r,o,d);g.append(c);}}
+async function replaceFile(inp){
+  const f=inp.files[0];inp.value="";if(!f)return;
+  const b=await getOne(detailId),blob=await resize(f);let k=replaceKey;
+  if(k==="__new__"){let n=1;while(b.photos["photo_"+n])n++;k="photo_"+n;}
+  b.photos[k]=blob;await put(b);await renderDetail();refresh();}
+async function rotatePhoto(k){
+  const b=await getOne(detailId),img=await loadImg(b.photos[k]);
+  const c=document.createElement("canvas");c.width=img.height;c.height=img.width;
+  const x=c.getContext("2d");x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(img,0,0);
+  b.photos[k]=await new Promise(r=>c.toBlob(r,"image/jpeg",0.85));
+  await put(b);await renderDetail();refresh();}
+async function deletePhoto(k){
+  if(!confirm("Supprimer cette photo ?"))return;
+  const b=await getOne(detailId);delete b.photos[k];await put(b);await renderDetail();refresh();}
+async function saveNote(){
+  const b=await getOne(detailId);b.note=document.getElementById("dnote").value.trim();await put(b);refresh();}
+async function deleteItem(){
+  if(!confirm("Supprimer cet élément et ses photos ?"))return;
+  await del(detailId);closeDetail();refresh();}
 
 /* ZIP minimal (sans compression) */
 const CT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
